@@ -2400,7 +2400,7 @@ impl AudioHandler {
         {
             // this makes ios and android audio output not work
             let frames = LocalConfig::get_option("lab-audio-device-buffer").parse::<u32>().unwrap_or(64);
-            config.buffer_size = if frames == 0 { cpal::BufferSize::Default } else { cpal::BufferSize::Fixed(frames.clamp(64, 1024)) };
+            config.buffer_size = if frames == 0 { cpal::BufferSize::Default } else { cpal::BufferSize::Fixed(frames.clamp(64, 4096)) };
         }
 
         self.sample_rate = (format0.sample_rate, config.sample_rate.0);
@@ -2561,6 +2561,37 @@ impl AudioHandler {
                 crate::flac_audio::decode(&frame.data, self.channels as usize, self.sample_rate.0, buffer)
             } else if frame.data.starts_with(crate::flac_audio::PCM_MAGIC) {
                 crate::flac_audio::pcm_decode(&frame.data, self.channels as usize, self.sample_rate.0, buffer)
+            } else if frame.data.starts_with(b"RDBST03!") {
+                // Validate the complete envelope before touching decoder state.
+                let mut rest = &frame.data[8..];
+                let mut packets = Vec::with_capacity(10);
+                let mut valid = true;
+                while !rest.is_empty() && packets.len() < 10 {
+                    if rest.len() < 2 { valid = false; break; }
+                    let n = u16::from_le_bytes([rest[0], rest[1]]) as usize;
+                    rest = &rest[2..];
+                    if n == 0 || n > 1276 || n > rest.len() { valid = false; break; }
+                    packets.push(&rest[..n]);
+                    rest = &rest[n..];
+                }
+                if !valid || !rest.is_empty() || packets.len() != 10 {
+                    Err("Invalid Audio Lab burst envelope".to_owned())
+                } else {
+                    let channels = self.channels as usize;
+                    let mut frames = 0usize;
+                    let mut error = None;
+                    for p in packets {
+                        let offset = frames * channels;
+                        match d.decode_float(p, &mut buffer[offset..], false) {
+                            Ok(n) => frames += n,
+                            Err(e) => { error = Some(format!("{e:?}")); break; }
+                        }
+                        if frames * channels >= buffer.len() {
+                            error = Some("Audio Lab burst exceeds buffer".to_owned()); break;
+                        }
+                    }
+                    match error { Some(e) => Err(e), None => Ok(frames) }
+                }
             } else {
                 d.decode_float(&frame.data, buffer, false).map_err(|e| format!("{e:?}"))
             };

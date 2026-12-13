@@ -130,6 +130,10 @@ pub(super) fn run_capture_encoder(context: CaptureEncoderContext, config: Captur
     };
     #[cfg(any(target_os = "windows", target_os = "macos"))]
     let mut meter = (Instant::now(), 0usize);
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let burst = hbb_common::config::LocalConfig::get_option("lab-audio-burst") == "100" && mode.starts_with("opus");
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let (mut batch, mut batch_count) = (Vec::<u8>::new(), 0usize);
     let mut state = CaptureEncoderState::new(config.sample_rate, config.encode_channel);
     loop {
         while let Some(packet) = state.next_packet(&context.receiver) {
@@ -150,6 +154,18 @@ pub(super) fn run_capture_encoder(context: CaptureEncoderContext, config: Captur
                         log::info!("Audio lab sender: {mode}, payload {:.1} kbps", meter.1 as f64 * 0.008 / meter.0.elapsed().as_secs_f64());
                         meter = (Instant::now(), 0);
                     }
+                    let data = if burst {
+                        if batch_count == 0 { batch.extend_from_slice(b"RDBST03!"); }
+                        batch.extend_from_slice(&(data.len() as u16).to_le_bytes());
+                        batch.extend_from_slice(&data);
+                        batch_count += 1;
+                        if batch_count < 10 {
+                            context.receiver.recycle(packet);
+                            continue;
+                        }
+                        batch_count = 0;
+                        std::mem::take(&mut batch)
+                    } else { data };
                     let mut msg = super::super::Message::new();
                     msg.set_audio_frame(super::super::AudioFrame {
                         data: data.into(),

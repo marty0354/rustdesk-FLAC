@@ -528,18 +528,21 @@ class _GeneralState extends State<_General> {
     (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
     final children = <Widget>[
       if (!isWeb && (isWindows || isMacOS)) ...[
-        const Text('Audio Lab v0.2 — restart RustDesk after changes'),
+        const Text('Audio Lab v0.3 — restart RustDesk after changes'),
         _labChoice('Sending codec (host)', 'lab-audio-codec', 'flac16', const {
           'flac16': 'FLAC 16-bit', 'flac24': 'FLAC 24-bit',
           'opus128': 'Opus 128 kbps', 'opus192': 'Opus 192 kbps',
           'opus256': 'Opus 256 kbps', 'opus384': 'Opus 384 kbps', 'opus512': 'Opus 512 kbps',
           'pcm16': 'PCM 16-bit', 'pcm24': 'PCM 24-bit', 'pcm32f': 'PCM 32-bit float',
         }),
+        _labChoice('Audio packet batching (host)', 'lab-audio-burst', '0', const {
+          '0': 'Original (10 ms)', '100': 'Experimental (100 ms, Opus only)',
+        }),
         _labChoice('Receiving mode (client)', 'lab-audio-receive', 'play', const {
           'play': 'Decode and play', 'decode': 'Decode only (silent)', 'receive': 'Receive only (silent)',
         }),
         _labChoice('Output device buffer (frames)', 'lab-audio-device-buffer', '64', const {
-          '0': 'Device default', '64': '64', '128': '128', '256': '256', '512': '512', '1024': '1024',
+          '0': 'Device default', '64': '64', '128': '128', '256': '256', '512': '512', '1024': '1024', '2048': '2048', '4096': '4096',
         }),
         _labChoice('Maximum playback queue (ms)', 'lab-audio-queue-ms', '3000', const {
           '40': '40', '80': '80', '160': '160', '320': '320', '600': '600', '3000': '3000 (original)',

@@ -3,6 +3,8 @@
 #import <stdatomic.h>
 #import <stdint.h>
 #import <string.h>
+#import <stdio.h>
+#import <stdlib.h>
 extern int32_t mini_connect(const char*,const char*,void(*)(const uint8_t*,size_t,uint32_t,uint32_t,uint32_t),void(*)(const char*,const char*));
 extern void mini_close(void),mini_reject_insecure(void),mini_login(const char*),mini_2fa(const char*),mini_fps(int32_t),mini_audio(int32_t),mini_video(int32_t),mini_mouse(int32_t,int32_t,int32_t,int32_t,uint32_t),mini_key(const char*,int32_t,uint32_t);
 static int selectedFPS = 15;
@@ -47,6 +49,7 @@ static void frame(const uint8_t *p,size_t n,uint32_t w,uint32_t h,uint32_t displ
 }
 static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NSString stringWithUTF8String:k]?:@"";NSString *text=[NSString stringWithUTF8String:t]?:@"";dispatch_async(dispatch_get_main_queue(),^{status.stringValue=text;if([kind isEqualToString:@"disconnected"]){screen.live=NO;screen.layer.contents=nil;screen.fw=screen.fh=0;connectButton.enabled=YES;}if([kind hasPrefix:@"insecure-connection"]){mini_reject_insecure();status.stringValue=@"Uten kryptering – avvist";}if([kind isEqualToString:@"connected"]){screen.live=YES;mini_fps(selectedFPS);mini_audio(audioEnabled);mini_video(atomic_load(&showVideo));[screen.window makeFirstResponder:screen];}if([kind containsString:@"input-password"]||[kind isEqualToString:@"input-2fa"]){BOOL two=[kind isEqualToString:@"input-2fa"];NSAlert *a=[NSAlert new];a.messageText=two?@"2FA":@"Passord";NSSecureTextField *f=[[NSSecureTextField alloc]initWithFrame:NSMakeRect(0,0,240,24)];a.accessoryView=f;[a addButtonWithTitle:@"OK"];[a addButtonWithTitle:@"Avbryt"];if([a runModal]==NSAlertFirstButtonReturn){if(two)mini_2fa(f.stringValue.UTF8String);else mini_login(f.stringValue.UTF8String);}else mini_close();}});}}
 @interface Delegate : NSObject <NSApplicationDelegate>
+@property BOOL smokeTest;
 @property NSWindow *window;
 @property NSTextField *peer;
 @property NSSecureTextField *password;
@@ -68,6 +71,17 @@ static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NS
  for(NSView*v in @[bar,status,screen]){v.translatesAutoresizingMaskIntoConstraints=NO;[root addSubview:v];}
  [NSLayoutConstraint activateConstraints:@[[bar.topAnchor constraintEqualToAnchor:root.topAnchor constant:10],[bar.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:10],[bar.trailingAnchor constraintLessThanOrEqualToAnchor:root.trailingAnchor constant:-10],[status.topAnchor constraintEqualToAnchor:bar.bottomAnchor constant:5],[status.leadingAnchor constraintEqualToAnchor:bar.leadingAnchor],[status.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-10],[screen.topAnchor constraintEqualToAnchor:status.bottomAnchor constant:5],[screen.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],[screen.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],[screen.bottomAnchor constraintEqualToAnchor:root.bottomAnchor]]];
  [self.window center];[self.window makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
+ if (self.smokeTest) {
+   dispatch_async(dispatch_get_main_queue(), ^{
+     BOOL visible = self.window.isVisible;
+     BOOL attached = screen && screen.window == self.window;
+     BOOL ready = connectButton && connectButton.enabled;
+     fprintf(stderr, "Mini launch: visible=%d attached=%d ready=%d live=%d\n",
+             visible, attached, ready, screen.live);
+     if (!visible || !attached || !ready || screen.live) exit(2);
+     [NSApp terminate:nil];
+   });
+ }
 }
 -(void)connect:(id)sender{if(mini_connect(self.peer.stringValue.UTF8String,self.password.stringValue.UTF8String,frame,event)){connectButton.enabled=NO;self.password.stringValue=@"";status.stringValue=@"Kobler til…";}else status.stringValue=@"Kunne ikke starte økten";}
 -(void)disconnect:(id)sender{mini_close();screen.live=NO;screen.layer.contents=nil;status.stringValue=@"Kobler fra…";}
@@ -78,8 +92,12 @@ static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NS
 -(void)applicationWillTerminate:(NSNotification*)n{mini_close();}
 @end
 int main(int argc,const char **argv){@autoreleasepool{NSApplication *app=[NSApplication sharedApplication];[app setActivationPolicy:NSApplicationActivationPolicyRegular];__attribute__((objc_precise_lifetime)) Delegate *delegate=[Delegate new];app.delegate=delegate;
- if(argc==2 && strcmp(argv[1],"--smoke-test")==0){
-   [app finishLaunching];
-   return (delegate.window && screen && connectButton.enabled && !screen.live) ? 0 : 1;
+ delegate.smokeTest = argc == 2 && strcmp(argv[1],"--smoke-test")==0;
+ if (delegate.smokeTest) {
+   fprintf(stderr, "Starting Mini via AppKit run loop\n");
+   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 20 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+     fprintf(stderr, "Mini launch timed out\n");
+     exit(3);
+   });
  }
  [app run];}return 0;}

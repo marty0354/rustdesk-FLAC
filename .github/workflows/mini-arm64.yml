@@ -12,7 +12,7 @@ permissions:
   contents: read
 jobs:
   mini:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -26,8 +26,17 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             ~/.cache/vcpkg
-          key: mini-macos15-intel-to-arm64-v1-${{ hashFiles('Cargo.lock', 'mini/build.sh') }}
-      - name: Cross-compile and verify ARM64 bundle
+          key: mini-macos26-arm64-v1-${{ hashFiles('Cargo.lock', 'mini/build.sh') }}
+          restore-keys: mini-macos26-arm64-v1-
+      - uses: actions/cache/restore@v4
+        id: rust
+        with:
+          path: |
+            target/release
+            target/aarch64-apple-darwin/release
+          key: mini-rust-arm64-1.100.1-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'mini/build.sh', 'src/**/*.rs', 'libs/**/*.rs') }}
+          restore-keys: mini-rust-arm64-1.100.1-
+      - name: Build and verify Mini on Apple Silicon
         run: bash mini/build.sh
         env:
           VCPKG_ROOT: ${{ runner.temp }}/vcpkg-mini
@@ -43,6 +52,14 @@ jobs:
             ~/.cargo/git
             ~/.cache/vcpkg
           key: ${{ steps.deps.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: "!cancelled() && steps.rust.outputs.cache-hit != 'true' && steps.rust.outputs.cache-primary-key != '' && hashFiles('target/aarch64-apple-darwin/release/liblibrustdesk.dylib') != ''"
+        continue-on-error: true
+        with:
+          path: |
+            target/release
+            target/aarch64-apple-darwin/release
+          key: ${{ steps.rust.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
           name: RustDesk-Mini-arm64

@@ -1,8 +1,11 @@
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 use super::super::AudioEncoder;
 use super::{
-    send_f32, CaptureEncoderConfig, CaptureEncoderContext, CapturePcmReceiver, CapturePcmStats,
+    CaptureEncoderConfig, CaptureEncoderContext, CapturePcmReceiver, CapturePcmStats,
     CAPTURE_PCM_QUEUE_PACKETS,
 };
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use super::send_f32;
 use hbb_common::log;
 use magnum_opus::Channels;
 use std::{
@@ -107,11 +110,25 @@ impl CaptureStatsReporter {
 }
 
 pub(super) fn run_capture_encoder(context: CaptureEncoderContext, config: CaptureEncoderConfig) {
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut encoder = AudioEncoder::new(context.encoder);
     let mut state = CaptureEncoderState::new(config.sample_rate, config.encode_channel);
     loop {
         while let Some(packet) = state.next_packet(&context.receiver) {
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             send_f32(&packet, &mut encoder, &context.service);
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            match crate::flac_audio::encode(&packet, config.encode_channel as usize) {
+                Ok(data) => {
+                    let mut msg = super::super::Message::new();
+                    msg.set_audio_frame(super::super::AudioFrame {
+                        data: data.into(),
+                        ..Default::default()
+                    });
+                    context.service.send(msg);
+                }
+                Err(error) => log::trace!("FLAC encode failed: {error}"),
+            }
             context.receiver.recycle(packet);
         }
         if context.stop.load(Ordering::Acquire) && context.receiver.is_empty() {

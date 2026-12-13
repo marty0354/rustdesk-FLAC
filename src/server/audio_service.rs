@@ -344,6 +344,15 @@ mod cpal_impl {
             let sender = &mut self.sender;
             let rechannel_buffer = &mut self.rechannel_buffer;
             let mut send_packet = |packet: &[f32]| {
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                if config.device_channel == 1 {
+                    rechannel_buffer.clear();
+                    for &sample in packet {
+                        rechannel_buffer.extend_from_slice(&[sample, sample]);
+                    }
+                    sender.submit(rechannel_buffer);
+                    return;
+                }
                 let packet =
                     audio_capture::rechannel(packet, config.device_channel, rechannel_buffer);
                 sender.submit(packet);
@@ -476,7 +485,9 @@ mod cpal_impl {
         let (device, config) = get_device()?;
         let sp = sp.clone();
         // Sample rate must be one of 8000, 12000, 16000, 24000, or 48000.
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let sample_rate_0 = config.sample_rate().0;
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let sample_rate = if sample_rate_0 < 12000 {
             8000
         } else if sample_rate_0 < 16000 {
@@ -488,6 +499,11 @@ mod cpal_impl {
         } else {
             48000
         };
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let sample_rate = crate::flac_audio::RATE;
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let ch = Stereo;
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         let ch = if config.channels() > 1 { Stereo } else { Mono };
         let max_channels = config.channels().max(ch as u16);
         let (_, max_packet_samples) = capture_packet_layout(sample_rate, max_channels)?;

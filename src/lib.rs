@@ -1,3 +1,5 @@
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod flac_audio;
 #[cfg(any(test, not(target_os = "linux")))]
 mod audio_resampler;
 mod keyboard;

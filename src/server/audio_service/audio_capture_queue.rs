@@ -3,7 +3,9 @@ use hbb_common::{
     anyhow::{bail, Context, Result},
     log,
 };
-use magnum_opus::{Application::LowDelay, Channels, Encoder};
+use magnum_opus::Channels;
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+use magnum_opus::{Application::LowDelay, Encoder};
 use std::{
     collections::VecDeque,
     sync::{
@@ -108,6 +110,7 @@ impl Drop for CaptureEncoderWorker {
 
 struct CaptureEncoderContext {
     receiver: CapturePcmReceiver,
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     encoder: Encoder,
     service: GenericService,
     stop: Arc<AtomicBool>,
@@ -269,10 +272,12 @@ pub(super) fn start_capture_encoder(
     service: GenericService,
 ) -> Result<(CapturePcmSender, CaptureEncoderWorker)> {
     let (sender, receiver) = new_pcm_handoff(CAPTURE_PCM_QUEUE_PACKETS, config.max_packet_samples)?;
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let encoder = Encoder::new(config.sample_rate, config.encode_channel, LowDelay)?;
     let stop = Arc::new(AtomicBool::new(false));
     let context = CaptureEncoderContext {
         receiver,
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         encoder,
         service,
         stop: stop.clone(),

@@ -2519,7 +2519,15 @@ impl AudioHandler {
             return;
         }
         self.audio_decoder.as_mut().map(|(d, buffer)| {
-            let decoded_frames = match d.decode_float(&frame.data, buffer, false) {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let decoded = if frame.data.starts_with(b"fLaC") {
+                crate::flac_audio::decode(&frame.data, self.channels as usize, self.sample_rate.0, buffer)
+            } else {
+                d.decode_float(&frame.data, buffer, false).map_err(|e| format!("{e:?}"))
+            };
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let decoded = d.decode_float(&frame.data, buffer, false);
+            let decoded_frames = match decoded {
                 Ok(decoded_frames) => decoded_frames,
                 Err(error) => {
                     log::warn!("Failed to decode audio frame: {error:?}");

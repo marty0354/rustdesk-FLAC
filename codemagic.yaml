@@ -1,0 +1,65 @@
+workflows:
+  rustdesk-mac-arm64:
+    name: RustDesk native ARM64 macOS
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      flutter: 3.44.9
+      xcode: latest
+      cocoapods: default
+      vars:
+        VCPKG_BINARY_SOURCES: clear
+        VCPKG_DEFAULT_TRIPLET: arm64-osx
+        VCPKG_DEFAULT_HOST_TRIPLET: arm64-osx
+    scripts:
+      - name: Prepare and compile native RustDesk
+        script: |
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          test "$(uname -m)" = arm64
+          git submodule update --init --recursive
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          for pkg in gnu-sed pkg-config cmake ninja; do
+            brew list --versions "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          done
+          export PATH="$HOME/.cargo/bin:$PATH"
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.85.1
+          fi
+          rustup toolchain install 1.85.1 --profile minimal --component rustfmt
+          rustup default 1.85.1
+          rustup target add aarch64-apple-darwin
+          export RUSTUP_TOOLCHAIN=1.85.1
+          flutter --version
+          flutter config --no-enable-swift-package-manager
+          FLUTTER_BIN="$(dirname "$(command -v flutter)")"
+          sed -i '' 's/_setFramesEnabledState(false);/\/\/_setFramesEnabledState(false);/g' "$FLUTTER_BIN/../packages/flutter/lib/src/scheduler/binding.dart"
+          PATH="$(brew --prefix gnu-sed)/libexec/gnubin:$PATH" bash .github/patches/apply_flutter_3.44_source_patches.sh
+          (cd flutter && flutter pub get --enforce-lockfile)
+          cargo update --workspace
+          unzip -o codemagic-bridge.zip -d .
+          for f in src/bridge_generated.rs src/bridge_generated.io.rs flutter/lib/generated_bridge.dart flutter/lib/generated_bridge.freezed.dart flutter/macos/Runner/bridge_generated.h; do test -s "$f"; done
+          mkdir -p "$HOME/rustdesk-tools"
+          curl -fL https://www.nasm.us/pub/nasm/releasebuilds/2.16.03/macosx/nasm-2.16.03-macosx.zip -o "$HOME/rustdesk-tools/nasm.zip"
+          (cd "$HOME/rustdesk-tools" && echo '0d29bcd8a5fc617333f4549c7c1f93d1866a4a0915c40359e0a8585bb1a5aa75  nasm.zip' | shasum -a 256 -c - && unzip -o nasm.zip)
+          export PATH="$HOME/rustdesk-tools/nasm-2.16.03:$PATH"
+          nasm --version
+          export VCPKG_ROOT="$HOME/rustdesk-vcpkg"
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT"
+          git -C "$VCPKG_ROOT" checkout 9e593bb18ea69cc5095e012465dcd675a822ed0d
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          "$VCPKG_ROOT/vcpkg" install --triplet arm64-osx --host-triplet arm64-osx --x-install-root="$VCPKG_ROOT/installed"
+          sed -i '' 's/MACOSX_DEPLOYMENT_TARGET=10.14/MACOSX_DEPLOYMENT_TARGET=12.3/' build.py
+          sed -i '' "s/platform :osx, '.*'/platform :osx, '12.3'/" flutter/macos/Podfile
+          sed -i '' 's/osx_minimum_system_version = "[0-9.]*"/osx_minimum_system_version = "12.3"/' Cargo.toml
+          sed -i '' 's/MACOSX_DEPLOYMENT_TARGET = [0-9.]*;/MACOSX_DEPLOYMENT_TARGET = 12.3;/' flutter/macos/Runner.xcodeproj/project.pbxproj
+          export MACOSX_DEPLOYMENT_TARGET=12.3
+          ./build.py --flutter --hwcodec --unix-file-copy-paste --screencapturekit
+          APP=flutter/build/macos/Build/Products/Release/RustDesk.app
+          test -d "$APP"
+          file "$APP/Contents/MacOS/"*
+          mkdir -p mac-artifacts
+          hdiutil create -volname RustDesk -srcfolder "$APP" -format UDZO -ov mac-artifacts/RustDesk-arm64.dmg
+    artifacts:
+      - mac-artifacts/*.dmg

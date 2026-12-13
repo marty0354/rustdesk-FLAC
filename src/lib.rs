@@ -80,3 +80,6 @@ pub mod privacy_mode;
 pub mod virtual_display_manager;
 
 mod kcp_stream;
+
+#[cfg(all(target_os = "macos", feature = "mini"))]
+mod mini;

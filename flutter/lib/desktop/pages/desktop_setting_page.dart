@@ -527,6 +527,27 @@ class _GeneralState extends State<_General> {
     final showAutoUpdate = (isWindows && bind.mainIsInstalled()) ||
     (isMacOS && bind.mainIsInstalled() && bind.mainIsInstalledDaemon(prompt: false) && !bind.isCustomClient());
     final children = <Widget>[
+      if (!isWeb && (isWindows || isMacOS)) ...[
+        const Text('Audio Lab v0.2 — restart RustDesk after changes'),
+        _labChoice('Sending codec (host)', 'lab-audio-codec', 'flac16', const {
+          'flac16': 'FLAC 16-bit', 'flac24': 'FLAC 24-bit',
+          'opus128': 'Opus 128 kbps', 'opus192': 'Opus 192 kbps',
+          'opus256': 'Opus 256 kbps', 'opus384': 'Opus 384 kbps', 'opus512': 'Opus 512 kbps',
+          'pcm16': 'PCM 16-bit', 'pcm24': 'PCM 24-bit', 'pcm32f': 'PCM 32-bit float',
+        }),
+        _labChoice('Receiving mode (client)', 'lab-audio-receive', 'play', const {
+          'play': 'Decode and play', 'decode': 'Decode only (silent)', 'receive': 'Receive only (silent)',
+        }),
+        _labChoice('Output device buffer (frames)', 'lab-audio-device-buffer', '64', const {
+          '0': 'Device default', '64': '64', '128': '128', '256': '256', '512': '512', '1024': '1024',
+        }),
+        _labChoice('Maximum playback queue (ms)', 'lab-audio-queue-ms', '3000', const {
+          '40': '40', '80': '80', '160': '160', '320': '320', '600': '600', '3000': '3000 (original)',
+        }),
+        _labChoice('Output sample rate conversion', 'lab-audio-resample', 'auto', const {
+          'auto': 'Automatic', 'off': 'Require matching sample rates',
+        }),
+      ],
       if (!isWeb && isWindows && !incomingOnly)
         _OptionCheckBox(
           context,
@@ -721,6 +742,22 @@ class _GeneralState extends State<_General> {
       ));
     }
     return _Card(title: 'Other', children: children);
+  }
+
+  Widget _labChoice(String label, String key, String fallback, Map<String, String> values) {
+    final stored = bind.mainGetLocalOption(key: key);
+    return Wrap(spacing: 12, crossAxisAlignment: WrapCrossAlignment.center, children: [
+      Text(label),
+      DropdownButton<String>(
+        value: values.containsKey(stored) ? stored : fallback,
+        items: values.entries.map((e) => DropdownMenuItem<String>(value: e.key, child: Text(e.value))).toList(),
+        onChanged: (value) async {
+          if (value == null) return;
+          await bind.mainSetLocalOption(key: key, value: value);
+          if (mounted) setState(() {});
+        },
+      ),
+    ]);
   }
 
   Widget wallpaper() {

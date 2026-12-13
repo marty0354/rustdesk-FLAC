@@ -2142,6 +2142,10 @@ impl ClientClipboardHandler {
 /// Audio handler for the [`Client`].
 #[derive(Default)]
 pub struct AudioHandler {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    lab_mode: String,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    lab_codec: String,
     audio_decoder: Option<(AudioDecoder, Vec<f32>)>,
     #[cfg(target_os = "linux")]
     simple: Option<psimple::Simple>,
@@ -2234,7 +2238,9 @@ impl Default for AudioBuffer {
 #[cfg(not(target_os = "linux"))]
 impl AudioBuffer {
     pub fn resize(&mut self, sample_rate: usize, channels: usize) {
-        let capacity = sample_rate * channels * AUDIO_BUFFER_MS / 1000;
+        let ms = LocalConfig::get_option("lab-audio-queue-ms").parse::<usize>().unwrap_or(AUDIO_BUFFER_MS).clamp(40, AUDIO_BUFFER_MS);
+        let capacity = sample_rate * channels * ms / 1000;
+        self.1 = sample_rate * channels;
         let old_capacity = self.0.lock().unwrap().capacity();
         if capacity != old_capacity {
             *self.0.lock().unwrap() = ringbuf::HeapRb::<f32>::new(capacity);
@@ -2393,10 +2399,14 @@ impl AudioHandler {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
             // this makes ios and android audio output not work
-            config.buffer_size = cpal::BufferSize::Fixed(64);
+            let frames = LocalConfig::get_option("lab-audio-device-buffer").parse::<u32>().unwrap_or(64);
+            config.buffer_size = if frames == 0 { cpal::BufferSize::Default } else { cpal::BufferSize::Fixed(frames.clamp(64, 1024)) };
         }
 
         self.sample_rate = (format0.sample_rate, config.sample_rate.0);
+        if LocalConfig::get_option("lab-audio-resample") == "off" && format0.sample_rate != config.sample_rate.0 {
+            bail!("Audio lab: resampling disabled; set local output device to {} Hz", format0.sample_rate);
+        }
         let audio_resampler = create_audio_resampler(
             format0.sample_rate, config.sample_rate.0, format0.channels as _,
         )?;
@@ -2458,10 +2468,23 @@ impl AudioHandler {
                 let buffer = vec![0.; f.sample_rate as usize * f.channels as usize];
                 #[cfg(not(target_os = "linux"))]
                 let mut previous = std::mem::take(self);
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                let lab_mode = LocalConfig::get_option("lab-audio-receive");
                 #[cfg(target_os = "windows")]
-                self.prepare_playback(&f);
+                if lab_mode != "decode" && lab_mode != "receive" {
+                    self.prepare_playback(&f);
+                }
                 self.audio_decoder = Some((d, buffer));
                 self.channels = f.channels as _;
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                {
+                    self.lab_mode = lab_mode;
+                    if self.lab_mode == "decode" || self.lab_mode == "receive" {
+                        self.sample_rate = (f.sample_rate, f.sample_rate);
+                        log::info!("Audio lab receiver: {}, no output stream", self.lab_mode);
+                        return;
+                    }
+                }
                 let result = start(self, f);
                 #[cfg(target_os = "windows")]
                 let keep_existing_stream = keep_existing_stream
@@ -2505,12 +2528,17 @@ impl AudioHandler {
         #[cfg(not(target_os = "linux"))]
         self.playback_status.report_errors();
         #[cfg(not(target_os = "linux"))]
-        if self.audio_stream.is_none()
+        if {
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            let bypass = self.lab_mode == "decode" || self.lab_mode == "receive";
+            #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+            let bypass = false;
+            !bypass && (self.audio_stream.is_none()
             || !self
                 .playback_status
                 .ready
-                .load(std::sync::atomic::Ordering::Acquire)
-        {
+                .load(std::sync::atomic::Ordering::Acquire))
+        } {
             return;
         }
         #[cfg(target_os = "linux")]
@@ -2518,10 +2546,21 @@ impl AudioHandler {
             log::trace!("PulseAudio simple binding does not exists");
             return;
         }
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            let codec = if frame.data.starts_with(b"fLaC") { "FLAC" } else if frame.data.starts_with(crate::flac_audio::PCM_MAGIC) { "PCM" } else { "Opus" };
+            if self.lab_codec != codec {
+                log::info!("Audio lab receiver: {codec}, {} Hz, {} channels", self.sample_rate.0, self.channels);
+                self.lab_codec = codec.to_owned();
+            }
+            if self.lab_mode == "receive" { return; }
+        }
         self.audio_decoder.as_mut().map(|(d, buffer)| {
             #[cfg(any(target_os = "windows", target_os = "macos"))]
             let decoded = if frame.data.starts_with(b"fLaC") {
                 crate::flac_audio::decode(&frame.data, self.channels as usize, self.sample_rate.0, buffer)
+            } else if frame.data.starts_with(crate::flac_audio::PCM_MAGIC) {
+                crate::flac_audio::pcm_decode(&frame.data, self.channels as usize, self.sample_rate.0, buffer)
             } else {
                 d.decode_float(&frame.data, buffer, false).map_err(|e| format!("{e:?}"))
             };
@@ -2534,6 +2573,8 @@ impl AudioHandler {
                     return;
                 }
             };
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
+            if self.lab_mode == "decode" { return; }
             let channels = self.channels;
             let n = decoded_frames * channels as usize;
             #[cfg(not(target_os = "linux"))]

@@ -112,14 +112,44 @@ impl CaptureStatsReporter {
 pub(super) fn run_capture_encoder(context: CaptureEncoderContext, config: CaptureEncoderConfig) {
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     let mut encoder = AudioEncoder::new(context.encoder);
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let (mode, mut opus) = {
+        use magnum_opus::{Application, Bitrate, Encoder};
+        let mode = hbb_common::config::LocalConfig::get_option("lab-audio-codec");
+        let mode = if mode.is_empty() { "flac16".to_owned() } else { mode };
+        let opus = if mode.starts_with("opus") {
+            match Encoder::new(config.sample_rate, config.encode_channel, Application::LowDelay).and_then(|mut e| {
+                let kbps = mode[4..].parse::<i32>().unwrap_or(256).clamp(128,512);
+                e.set_bitrate(Bitrate::Bits(kbps * 1000))?;
+                e.set_vbr(false)?;
+                Ok(e)
+            }) { Ok(e) => Some(e), Err(e) => { log::error!("Lab Opus init failed: {e:?}"); None } }
+        } else { None };
+        log::info!("Audio lab sender: {mode}, {} Hz, {} channels", config.sample_rate, config.encode_channel as usize);
+        (mode, opus)
+    };
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    let mut meter = (Instant::now(), 0usize);
     let mut state = CaptureEncoderState::new(config.sample_rate, config.encode_channel);
     loop {
         while let Some(packet) = state.next_packet(&context.receiver) {
             #[cfg(not(any(target_os = "windows", target_os = "macos")))]
             send_f32(&packet, &mut encoder, &context.service);
             #[cfg(any(target_os = "windows", target_os = "macos"))]
-            match crate::flac_audio::encode(&packet, config.encode_channel as usize) {
+            match match mode.as_str() {
+                "flac24" => crate::flac_audio::encode_bits(&packet, config.encode_channel as usize, 24),
+                "pcm16" => crate::flac_audio::pcm_encode(&packet, config.encode_channel as usize, 16),
+                "pcm24" => crate::flac_audio::pcm_encode(&packet, config.encode_channel as usize, 24),
+                "pcm32f" => crate::flac_audio::pcm_encode(&packet, config.encode_channel as usize, 32),
+                m if m.starts_with("opus") => opus.as_mut().ok_or_else(|| "Opus not initialized".to_owned()).and_then(|e| e.encode_vec_float(&packet, 1276).map_err(|e| format!("{e:?}"))),
+                _ => crate::flac_audio::encode(&packet, config.encode_channel as usize),
+            } {
                 Ok(data) => {
+                    meter.1 += data.len();
+                    if meter.0.elapsed() >= Duration::from_secs(5) {
+                        log::info!("Audio lab sender: {mode}, payload {:.1} kbps", meter.1 as f64 * 0.008 / meter.0.elapsed().as_secs_f64());
+                        meter = (Instant::now(), 0);
+                    }
                     let mut msg = super::super::Message::new();
                     msg.set_audio_frame(super::super::AudioFrame {
                         data: data.into(),
@@ -127,7 +157,7 @@ pub(super) fn run_capture_encoder(context: CaptureEncoderContext, config: Captur
                     });
                     context.service.send(msg);
                 }
-                Err(error) => log::trace!("FLAC encode failed: {error}"),
+                Err(error) => log::trace!("Audio lab encode failed: {error}"),
             }
             context.receiver.recycle(packet);
         }

@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[[ $(uname -s) == Darwin && $(uname -m) == arm64 ]] || { echo 'Requires Apple Silicon macOS'; exit 1; }
+[[ $(uname -s) == Darwin ]] || { echo 'Requires macOS'; exit 1; }
+case "$(uname -m)" in
+  arm64) host_triplet=arm64-osx; rust_host=aarch64-apple-darwin ;;
+  x86_64) host_triplet=x64-osx; rust_host=x86_64-apple-darwin ;;
+  *) echo 'Unsupported build host'; exit 1 ;;
+esac
 # Do not silently substitute a mismatched protocol submodule.
 if [[ ! -f libs/hbb_common/Cargo.toml ]]; then
   if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git ls-files --stage libs/hbb_common | grep -q '^160000 '; then
@@ -24,13 +29,14 @@ if ! command -v rustup >/dev/null 2>&1; then
 fi
 rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
 rustc -vV
-rustc -vV | grep -Fx 'host: aarch64-apple-darwin'
+rustc -vV | grep -Fx "host: $rust_host"
+rustup target add aarch64-apple-darwin
 cargo --version
 plutil -lint mini/Info.plist
 clang -arch arm64 -fobjc-arc -fblocks -fsyntax-only mini/main.m
 cargo metadata --locked --format-version 1 --features mini --filter-platform aarch64-apple-darwin >/dev/null
 export VCPKG_ROOT=${VCPKG_ROOT:-$HOME/vcpkg-mini}
-export VCPKG_DEFAULT_TRIPLET=arm64-osx VCPKG_DEFAULT_HOST_TRIPLET=arm64-osx
+export VCPKG_DEFAULT_TRIPLET=arm64-osx VCPKG_DEFAULT_HOST_TRIPLET="$host_triplet"
 mkdir -p "$HOME/.cache/vcpkg/archives" "$HOME/.cache/vcpkg/downloads"
 export VCPKG_DOWNLOADS="$HOME/.cache/vcpkg/downloads"
 export VCPKG_BINARY_SOURCES="clear;files,$HOME/.cache/vcpkg/archives,readwrite"
@@ -40,7 +46,7 @@ if [[ ! -x $VCPKG_ROOT/vcpkg ]]; then
   "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
 fi
 # Explicit classic mode: no full upstream FFmpeg manifest; v1 uses software decoding.
-"$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx --host-triplet arm64-osx libvpx aom libyuv opus libjpeg-turbo
+"$VCPKG_ROOT/vcpkg" install --classic --triplet arm64-osx --host-triplet "$host_triplet" libvpx aom libyuv opus libjpeg-turbo
 export VCPKG_INSTALLED_ROOT="$VCPKG_ROOT/installed"
 cargo build --locked --release --lib --target aarch64-apple-darwin --features mini
 APP="$PWD/mini-out/RustDesk Mini.app"
@@ -58,5 +64,9 @@ for bin in "$APP/Contents/MacOS/RustDeskMini" "$APP/Contents/Frameworks/librustd
   otool -L "$bin"
   otool -L "$bin" | awk 'NR > 1 && $1 !~ /^\/System\/Library\// && $1 !~ /^\/usr\/lib\// && $1 != "@rpath/librustdesk.dylib" {print "Unexpected dependency", $1; exit 1}'
 done
-"$APP/Contents/MacOS/RustDeskMini" --smoke-test
+if [[ $rust_host == aarch64-apple-darwin ]]; then
+  "$APP/Contents/MacOS/RustDeskMini" --smoke-test
+else
+  echo "Cross-compiled for ARM64. App launch requires an Apple Silicon Mac."
+fi
 (cd mini-out && ditto -c -k --keepParent 'RustDesk Mini.app' RustDesk-Mini-arm64.zip)

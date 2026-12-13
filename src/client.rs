@@ -4211,6 +4211,8 @@ pub fn start_audio_thread() -> MediaSender {
             let received = audio_receiver.recv();
             if let Ok(data) = received {
                 match data {
+                    #[cfg(all(target_os = "macos", feature = "mini"))]
+                    MediaData::Reset => audio_handler = AudioHandler::default(),
                     MediaData::AudioFrame(af) => {
                         audio_handler.handle_frame(*af);
                     }

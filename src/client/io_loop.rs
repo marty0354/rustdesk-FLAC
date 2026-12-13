@@ -849,6 +849,11 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                     Some(message::Union::Misc(misc)) => match misc.union {
                         Some(misc::Union::Option(ref option)) => {
+                            #[cfg(all(target_os = "macos", feature = "mini"))]
+                            if option.disable_audio.enum_value() == Ok(option_message::BoolOption::Yes) {
+                                // Release the output stream while the host is unsubscribed.
+                                self.audio_sender.send(MediaData::Reset).ok();
+                            }
                             if option.custom_fps > 0 {
                                 self.last_auto_fps = None;
                             }
@@ -1716,6 +1721,8 @@ impl<T: InvokeUiSession> Remote<T> {
     async fn handle_msg_from_peer(&mut self, data: &[u8], peer: &mut Stream) -> bool {
         if let Ok(msg_in) = Message::parse_from_bytes(&data) {
             match msg_in.union {
+                #[cfg(all(target_os = "macos", feature = "mini"))]
+                Some(message::Union::VideoFrame(_)) if !crate::mini::video_enabled() => return true,
                 Some(message::Union::VideoFrame(vf)) => {
                     if !self.first_frame {
                         self.first_frame = true;
@@ -1793,6 +1800,7 @@ impl<T: InvokeUiSession> Remote<T> {
                         self.handler.handle_peer_info(pi);
                         #[cfg(all(target_os = "windows", not(feature = "flutter")))]
                         self.check_clipboard_file_context();
+                        #[cfg(not(all(target_os = "macos", feature = "mini")))]
                         if self.handler.is_default() {
                             // Startup notifications must see the current sessions' clipboard requirements.
                             #[cfg(feature = "flutter")]
@@ -2288,6 +2296,10 @@ impl<T: InvokeUiSession> Remote<T> {
                 }
                 Some(message::Union::Misc(misc)) => match misc.union {
                     Some(misc::Union::AudioFormat(f)) => {
+                        #[cfg(all(target_os = "macos", feature = "mini"))]
+                        if self.handler.lc.read().unwrap().disable_audio.v {
+                            return true;
+                        }
                         self.audio_sender.send(MediaData::AudioFormat(f)).ok();
                     }
                     Some(misc::Union::ChatMessage(c)) => {

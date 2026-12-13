@@ -69,6 +69,28 @@ fn printer_request(&self, id: i32, path: String) {  }
 fn handle_screenshot_resp(&self, sid: String, msg: String) {  }
 fn handle_terminal_response(&self, response: TerminalResponse) {  }
 }
+use std::sync::atomic::{AtomicBool, Ordering};
+static VIDEO: AtomicBool = AtomicBool::new(true);
+pub(crate) fn video_enabled() -> bool {
+    VIDEO.load(Ordering::Relaxed)
+}
+
+#[no_mangle]
+pub extern "C" fn mini_video(enabled: i32) {
+    let enabled = enabled != 0;
+    VIDEO.store(enabled, Ordering::Relaxed);
+    with_session(|s| {
+        let display = {
+            let lc = s.lc.read().unwrap();
+            let Some(pi) = &lc.peer_info else { return };
+            if (pi.current_display as usize) < pi.displays.len() { pi.current_display } else { 0 }
+        };
+        // An empty set removes every display subscription on compatible hosts.
+        s.capture_displays(vec![], vec![], if enabled { vec![display] } else { vec![] });
+        if enabled { s.refresh_video(display); }
+    });
+}
+
 static SESSION: Mutex<Option<Session<Mini>>> = Mutex::new(None);
 fn with_session(f: impl FnOnce(&Session<Mini>)) { if let Ok(g)=SESSION.lock() { if let Some(s)=g.as_ref() { f(s); } } }
 unsafe fn string(p:*const c_char)->String { if p.is_null(){String::new()}else{CStr::from_ptr(p).to_string_lossy().into_owned()} }
@@ -83,7 +105,9 @@ pub unsafe extern "C" fn mini_connect(id:*const c_char,password:*const c_char,fr
  if s.get_toggle_option("enable-file-copy-paste".into()){s.toggle_option("enable-file-copy-paste".into());}
  *g=Some(s.clone());
  let round=s.connection_round_state.lock().unwrap().new_round();
- std::thread::spawn(move || {io_loop(s.clone(),round);s.ui_handler.event("disconnected","Frakoblet. Start appen på nytt for ny økt.");});
+ std::thread::spawn(move || {io_loop(s.clone(),round);
+     *SESSION.lock().unwrap() = None;
+     s.ui_handler.event("disconnected","Frakoblet");});
  1
 }
 #[no_mangle] pub extern "C" fn mini_close(){with_session(|s|s.close());}

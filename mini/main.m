@@ -2,8 +2,11 @@
 #import <QuartzCore/QuartzCore.h>
 #import <stdatomic.h>
 #import <stdint.h>
+#import <string.h>
 extern int32_t mini_connect(const char*,const char*,void(*)(const uint8_t*,size_t,uint32_t,uint32_t,uint32_t),void(*)(const char*,const char*));
-extern void mini_close(void),mini_reject_insecure(void),mini_login(const char*),mini_2fa(const char*),mini_fps(int32_t),mini_audio(int32_t),mini_mouse(int32_t,int32_t,int32_t,int32_t,uint32_t),mini_key(const char*,int32_t,uint32_t);
+extern void mini_close(void),mini_reject_insecure(void),mini_login(const char*),mini_2fa(const char*),mini_fps(int32_t),mini_audio(int32_t),mini_video(int32_t),mini_mouse(int32_t,int32_t,int32_t,int32_t,uint32_t),mini_key(const char*,int32_t,uint32_t);
+static int selectedFPS = 15;
+static BOOL audioEnabled = YES;
 static atomic_bool pending = false;
 static atomic_bool showVideo = true;
 static uint32_t mods(NSEvent *e){ NSEventModifierFlags f=e.modifierFlags; return ((f&NSEventModifierFlagOption)?1:0)|((f&NSEventModifierFlagControl)?2:0)|((f&NSEventModifierFlagShift)?4:0)|((f&NSEventModifierFlagCommand)?8:0); }
@@ -42,7 +45,7 @@ static void frame(const uint8_t *p,size_t n,uint32_t w,uint32_t h,uint32_t displ
  CFRelease(data);atomic_store(&pending,false);
  }});
 }
-static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NSString stringWithUTF8String:k]?:@"";NSString *text=[NSString stringWithUTF8String:t]?:@"";dispatch_async(dispatch_get_main_queue(),^{status.stringValue=text;if([kind isEqualToString:@"disconnected"]){screen.live=NO;screen.layer.contents=nil;}if([kind hasPrefix:@"insecure-connection"]){mini_reject_insecure();status.stringValue=@"Uten kryptering – avvist";}if([kind isEqualToString:@"connected"]){screen.live=YES;mini_fps(15);}if([kind containsString:@"input-password"]||[kind isEqualToString:@"input-2fa"]){BOOL two=[kind isEqualToString:@"input-2fa"];NSAlert *a=[NSAlert new];a.messageText=two?@"2FA":@"Passord";NSSecureTextField *f=[[NSSecureTextField alloc]initWithFrame:NSMakeRect(0,0,240,24)];a.accessoryView=f;[a addButtonWithTitle:@"OK"];[a addButtonWithTitle:@"Avbryt"];if([a runModal]==NSAlertFirstButtonReturn){if(two)mini_2fa(f.stringValue.UTF8String);else mini_login(f.stringValue.UTF8String);}else mini_close();}});}}
+static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NSString stringWithUTF8String:k]?:@"";NSString *text=[NSString stringWithUTF8String:t]?:@"";dispatch_async(dispatch_get_main_queue(),^{status.stringValue=text;if([kind isEqualToString:@"disconnected"]){screen.live=NO;screen.layer.contents=nil;screen.fw=screen.fh=0;connectButton.enabled=YES;}if([kind hasPrefix:@"insecure-connection"]){mini_reject_insecure();status.stringValue=@"Uten kryptering – avvist";}if([kind isEqualToString:@"connected"]){screen.live=YES;mini_fps(selectedFPS);mini_audio(audioEnabled);mini_video(atomic_load(&showVideo));[screen.window makeFirstResponder:screen];}if([kind containsString:@"input-password"]||[kind isEqualToString:@"input-2fa"]){BOOL two=[kind isEqualToString:@"input-2fa"];NSAlert *a=[NSAlert new];a.messageText=two?@"2FA":@"Passord";NSSecureTextField *f=[[NSSecureTextField alloc]initWithFrame:NSMakeRect(0,0,240,24)];a.accessoryView=f;[a addButtonWithTitle:@"OK"];[a addButtonWithTitle:@"Avbryt"];if([a runModal]==NSAlertFirstButtonReturn){if(two)mini_2fa(f.stringValue.UTF8String);else mini_login(f.stringValue.UTF8String);}else mini_close();}});}}
 @interface Delegate : NSObject <NSApplicationDelegate>
 @property NSWindow *window;
 @property NSTextField *peer;
@@ -58,7 +61,7 @@ static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NS
  NSButton *close=[NSButton buttonWithTitle:@"Koble fra" target:self action:@selector(disconnect:)];
  NSPopUpButton *fps=[NSPopUpButton new];[fps addItemsWithTitles:@[@"5 FPS",@"10 FPS",@"15 FPS",@"30 FPS",@"60 FPS"]];[fps selectItemAtIndex:2];fps.target=self;fps.action=@selector(fps:);
  NSButton *audio=[NSButton checkboxWithTitle:@"Lyd" target:self action:@selector(audio:)];audio.state=NSControlStateValueOn;
- NSButton *video=[NSButton checkboxWithTitle:@"Vis video" target:self action:@selector(video:)];video.state=NSControlStateValueOn;
+ NSButton *video=[NSButton checkboxWithTitle:@"Video" target:self action:@selector(video:)];video.state=NSControlStateValueOn;
  for(NSView *v in @[self.peer,self.password,connectButton,close,fps,audio,video])[bar addArrangedSubview:v];
  status=[NSTextField labelWithString:@"Klar"];status.lineBreakMode=NSLineBreakByTruncatingTail;
  screen=[Screen new];screen.wantsLayer=YES;screen.layer.backgroundColor=NSColor.blackColor.CGColor;screen.layer.contentsGravity=kCAGravityResizeAspect;
@@ -68,10 +71,15 @@ static void event(const char*k,const char*t){@autoreleasepool{NSString *kind=[NS
 }
 -(void)connect:(id)sender{if(mini_connect(self.peer.stringValue.UTF8String,self.password.stringValue.UTF8String,frame,event)){connectButton.enabled=NO;self.password.stringValue=@"";status.stringValue=@"Kobler til…";}else status.stringValue=@"Kunne ikke starte økten";}
 -(void)disconnect:(id)sender{mini_close();screen.live=NO;screen.layer.contents=nil;status.stringValue=@"Kobler fra…";}
--(void)fps:(NSPopUpButton*)sender{int f[]={5,10,15,30,60};mini_fps(f[sender.indexOfSelectedItem]);}
--(void)audio:(NSButton*)sender{mini_audio(sender.state==NSControlStateValueOn);}
--(void)video:(NSButton*)sender{atomic_store(&showVideo,sender.state==NSControlStateValueOn);if(!atomic_load(&showVideo))screen.layer.contents=nil;}
+-(void)fps:(NSPopUpButton*)sender{int f[]={5,10,15,30,60};selectedFPS=f[sender.indexOfSelectedItem];if(screen.live)mini_fps(selectedFPS);}
+-(void)audio:(NSButton*)sender{audioEnabled=sender.state==NSControlStateValueOn;if(screen.live)mini_audio(audioEnabled);}
+-(void)video:(NSButton*)sender{atomic_store(&showVideo,sender.state==NSControlStateValueOn);mini_video(atomic_load(&showVideo));if(!atomic_load(&showVideo)){screen.layer.contents=nil;screen.fw=screen.fh=0;}}
 -(BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)a{return YES;}
 -(void)applicationWillTerminate:(NSNotification*)n{mini_close();}
 @end
-int main(int argc,const char **argv){@autoreleasepool{NSApplication *app=[NSApplication sharedApplication];app.activationPolicy=NSApplicationActivationPolicyRegular;Delegate *delegate=[Delegate new];app.delegate=delegate;[app run];}return 0;}
+int main(int argc,const char **argv){@autoreleasepool{NSApplication *app=[NSApplication sharedApplication];[app setActivationPolicy:NSApplicationActivationPolicyRegular];__attribute__((objc_precise_lifetime)) Delegate *delegate=[Delegate new];app.delegate=delegate;
+ if(argc==2 && strcmp(argv[1],"--smoke-test")==0){
+   [app finishLaunching];
+   return (delegate.window && screen && connectButton.enabled && !screen.live) ? 0 : 1;
+ }
+ [app run];}return 0;}

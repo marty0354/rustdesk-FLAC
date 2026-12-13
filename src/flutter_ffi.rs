@@ -2560,7 +2560,7 @@ pub fn is_incoming_only() -> SyncReturn<bool> {
 }
 
 pub fn is_outgoing_only() -> SyncReturn<bool> {
-    SyncReturn(config::is_outgoing_only())
+    SyncReturn(cfg!(target_os = "macos") || config::is_outgoing_only())
 }
 
 pub fn is_custom_client() -> SyncReturn<bool> {

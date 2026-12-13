@@ -180,7 +180,7 @@ class ServerModel with ChangeNotifier {
       updatePasswordModel();
     }
 
-    if (!isTest) {
+    if (!isTest && !(isMacOS && bind.isOutgoingOnly())) {
       Future.delayed(Duration.zero, () async {
         if (await bind.optionSynced()) {
           await timerCallback();

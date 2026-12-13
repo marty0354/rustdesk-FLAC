@@ -1413,7 +1413,10 @@ async fn check_connect_status_(reconnect: bool, rx: mpsc::UnboundedReceiver<ipc:
 
     loop {
         if let Ok(mut c) = ipc::connect(1000, "").await {
-            let mut timer = crate::rustdesk_interval(time::interval(time::Duration::from_secs(1)));
+            // Keep option synchronization functional, with fewer periodic IPC queries.
+            let mut timer = crate::rustdesk_interval(time::interval(time::Duration::from_secs(
+                if cfg!(target_os = "macos") { 10 } else { 1 },
+            )));
             loop {
                 tokio::select! {
                     res = c.next() => {

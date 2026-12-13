@@ -726,6 +726,16 @@ pub async fn start_server(is_server: bool, no_server: bool) {
             // cold probe, which is what happened before the warm existed.
             log::warn!("drm: could not spawn the availability warm ({err}); skipping it");
         }
+        // Audio Lab v0.4: retain authenticated local configuration IPC, but
+        // never start the incoming-session server on the Mac client.
+        #[cfg(target_os = "macos")]
+        {
+            log::info!("Audio Lab v0.4 Minimal Client: local IPC only; hosting disabled");
+            crate::test_nat_type();
+            // Keep the IPC thread alive without a periodic wakeup loop.
+            std::future::pending::<()>().await;
+            return;
+        }
         input_service::fix_key_down_timeout_loop();
         #[cfg(target_os = "linux")]
         if input_service::wayland_use_uinput() {

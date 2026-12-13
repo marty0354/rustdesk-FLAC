@@ -716,8 +716,11 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   @override
   void initState() {
     super.initState();
-    _updateTimer = periodic_immediate(const Duration(seconds: 1), () async {
-      await gFFI.serverModel.fetchID();
+    _updateTimer = periodic_immediate(
+        Duration(seconds: isMacOS && bind.isOutgoingOnly() ? 10 : 1), () async {
+      if (!(isMacOS && bind.isOutgoingOnly())) {
+        await gFFI.serverModel.fetchID();
+      }
       final error = await bind.mainGetError();
       if (systemError != error) {
         systemError = error;

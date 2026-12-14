@@ -1,7 +1,7 @@
 name: Safari LAN
 on:
   push:
-    branches: [safari-mini-lan]
+    branches: [safari-tailscale]
     paths: ['safari/**', '.github/workflows/safari-lan.yml']
 permissions:
   contents: read
@@ -18,10 +18,11 @@ jobs:
           cache: false
       - working-directory: safari
         run: |
+          go get github.com/pion/turn/v4@latest
           go test ./...
-          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o Mini-LAN.exe .
-          sha256sum Mini-LAN.exe
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o Mini-Tailscale.exe .
+          sha256sum Mini-Tailscale.exe
       - uses: actions/upload-artifact@v4
         with:
-          name: Mini-LAN-Windows
-          path: safari/Mini-LAN.exe
+          name: Mini-Tailscale-Windows
+          path: safari/Mini-Tailscale.exe

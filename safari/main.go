@@ -33,7 +33,7 @@ func serve(w http.ResponseWriter,r *http.Request){
  ip,_,_:=net.SplitHostPort(r.RemoteAddr)
  addr:=net.ParseIP(ip)
  host:=addr.IsLoopback() && r.Host==local
- if !host && (!addr.IsPrivate() || !valid[r.Host]){http.Error(w,"LAN",403);return}
+ if !host && (!tail(addr) || !valid[r.Host]){http.Error(w,"LAN",403);return}
  if r.Method=="GET" && r.URL.Path=="/"{w.Header().Set("Content-Type","text/html; charset=utf-8");io.WriteString(w,page);return}
  if r.Method!="POST" || r.Header.Get("Origin")!="http://"+r.Host || r.Header.Get("X-Mini")!="1"{http.Error(w,"Origin",403);return}
  admin:=host && r.Header.Get("X-Local")==secret
@@ -41,6 +41,8 @@ func serve(w http.ResponseWriter,r *http.Request){
  mu.Lock();defer mu.Unlock()
  id:=r.Header.Get("X-Session")
  switch {
+ case (admin||!host) && r.URL.Path=="/ice":
+  json.NewEncoder(w).Encode(map[string]string{"urls":relayURL,"username":"mini","credential":relayKey})
  case admin && r.URL.Path=="/pending":
   if len(offer)>0{json.NewEncoder(w).Encode(map[string]any{"sdp":string(offer),"id":session,"ip":owner})}
  case admin && r.URL.Path=="/reset":
@@ -59,21 +61,22 @@ func serve(w http.ResponseWriter,r *http.Request){
 func main(){
  defer func(){if e:=recover();e!=nil{fmt.Println(e);fmt.Scanln()}}()
  initDesktop()
- l,err:=net.Listen("tcp4",":0");if err!=nil{panic(err)}
+ ip:=tailIP()
+ if ip==nil{panic("Start Tailscale på Windows og logg inn først.")}
+ l,err:=net.Listen("tcp4","127.0.0.1:0");if err!=nil{panic(err)}
  port:=l.Addr().(*net.TCPAddr).Port
  local=fmt.Sprintf("127.0.0.1:%d",port)
- var urls []string
- addrs,_:=net.InterfaceAddrs()
- for _,a:=range addrs{
-  if n,ok:=a.(*net.IPNet);ok && n.IP.To4()!=nil && n.IP.IsPrivate(){
-   name:=fmt.Sprintf("%s:%d",n.IP,port);valid[name]=true;urls=append(urls,"http://"+name)
-  }
- }
- if len(urls)==0{panic("Fant ikke et privat IPv4-nett.")}
- fmt.Println("Mini LAN - Stopp skjermdeling i Edge og lukk dette vinduet for å avslutte. Bruk kun på eget privat nett.")
+ name:=fmt.Sprintf("%s:%d",ip,port)
+ remote,err:=net.Listen("tcp4",name);if err!=nil{panic(err)}
+ valid[name]=true
+ relay:=startRelay(ip,port)
+ defer relay.Close()
+ urls:=[]string{"http://"+name}
+ fmt.Println("Mini Tailscale - Stopp skjermdeling i Edge og lukk dette vinduet for å avslutte. Bruk kun på eget privat nett.")
  fmt.Println("Safari:", strings.Join(urls,"  "))
  url:="http://"+local+"/#"+secret+"!"+strings.Join(urls,",")
  go startBrowser(url)
  server:=http.Server{Handler:http.HandlerFunc(serve),ReadHeaderTimeout:4*time.Second,ReadTimeout:8*time.Second,WriteTimeout:10*time.Second,IdleTimeout:30*time.Second,MaxHeaderBytes:8192}
+ go server.Serve(remote)
  panic(server.Serve(l))
 }

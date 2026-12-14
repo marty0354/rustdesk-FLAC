@@ -4,7 +4,7 @@
 </style>
 <main><small id="role">MINI / SAFARI</small><h1 id="title">Windows på Mac</h1><code id="url"></code><p id="msg">Koble til Windows-maskinen via Tailscale.</p><strong id="pin"></strong><label hidden id="permission"><input id="control" type="checkbox"> Tillat mus og tastatur på hovedskjermen</label><button id="go">Koble til</button><button hidden id="cancel" class="alt">Avbryt</button></main>
 <video hidden playsinline autoplay tabindex="0"></video>
-<nav hidden><button id="sound">Slå på lyd</button><button id="full" class="alt">Fullskjerm</button><button id="end" class="alt">Avslutt</button></nav>
+<nav hidden><button class="alt" id="fps">10 fps</button><button id="sound">Slå på lyd</button><button id="full" class="alt">Fullskjerm</button><button id="end" class="alt">Avslutt</button></nav>
 <script>
 'use strict';
 const $=s=>document.querySelector(s),go=$('#go'),cancel=$('#cancel'),msg=$('#msg'),video=$('video'),control=$('#control');
@@ -42,9 +42,14 @@ async function gather(desc){
 function music(sdp){return sdp.replace(/^a=fmtp:(\d+) ([^\r\n]+)/gm,(line,id)=>sdp.toLowerCase().includes('a=rtpmap:'+id+' opus/')?line+';stereo=1;sprop-stereo=1;maxaveragebitrate=256000':line)}
 async function client(){
  go.disabled=true;show('Kobler til','Venter på Windows …');await peer();
- pc.addTransceiver('video',{direction:'recvonly'});pc.addTransceiver('audio',{direction:'recvonly'});
+ const vt=pc.addTransceiver('video',{direction:'recvonly'});
+ try{
+  const codecs=RTCRtpReceiver.getCapabilities('video').codecs;
+  vt.setCodecPreferences([...codecs.filter(c=>c.mimeType.toLowerCase()==='video/h264'),...codecs.filter(c=>c.mimeType.toLowerCase()!=='video/h264')])
+ }catch{}
+ pc.addTransceiver('audio',{direction:'recvonly'});
  ch=pc.createDataChannel('input');
- ch.onmessage=e=>{enabled=e.data==='control';video.style.cursor=enabled?'crosshair':'default'};
+ ch.onmessage=e=>{if(e.data.startsWith('fps:')){const n=Number(e.data.slice(4));$('#fps').textContent=n?n+' fps':'Kun lyd';return}enabled=e.data==='control';video.style.cursor=enabled?'crosshair':'default'};
  ch.onclose=()=>stop();
  pc.ontrack=e=>{remote.addTrack(e.track);video.srcObject=remote};
  const offer=music(await gather(await pc.createOffer()));
@@ -64,9 +69,11 @@ async function client(){
  stop('Tidsavbrudd')
 }
 go.onclick=()=>client().catch(fail);
+let rate=10;
+$('#fps').onclick=()=>{if(ch?.readyState==='open'){send({kind:'release'});rate=rate===10?5:rate===5?0:10;ch.send(JSON.stringify({kind:'fps',rate}));video.focus()}};
 $('#sound').onclick=async()=>{video.muted=!video.muted;await video.play();$('#sound').textContent=remote.getAudioTracks().some(t=>!t.muted)?(video.muted?'Slå på lyd':'Demp'):'Ingen systemlyd';video.focus()};
 $('#full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen();else document.documentElement.webkitRequestFullscreen?.();video.focus()};
-function send(x){if(enabled&&ch?.readyState==='open')ch.send(JSON.stringify(x))}
+function send(x){if(enabled&&(rate||x.kind==='release')&&ch?.readyState==='open')ch.send(JSON.stringify(x))}
 function pointer(e,kind){
  if(!enabled||!video.videoWidth)return;
  e.preventDefault();if(kind==='down'){video.focus();video.setPointerCapture(e.pointerId)}
@@ -85,7 +92,7 @@ async function flush(){
 }
 async function share(req){
  go.disabled=true;enabled=control.checked;control.disabled=true;
- stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:20,max:30}},audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},systemAudio:'include'});
+ stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:10,max:10}},audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},systemAudio:'include'});
  if(done){stream.getTracks().forEach(t=>t.stop());return}
  const v=stream.getVideoTracks()[0];v.onended=()=>stop();
  if(v.getSettings().displaySurface!=='monitor')enabled=false;
@@ -93,7 +100,16 @@ async function share(req){
   ch=e.channel;ch.onopen=()=>ch.send(enabled?'control':'view');if(ch.readyState==='open')ch.onopen();
   ch.onclose=()=>stop();
   ch.onmessage=ev=>{
-   if(!enabled||typeof ev.data!=='string'||ev.data.length>250)return;
+   if(typeof ev.data!=='string'||ev.data.length>250)return;
+   if(ev.data.startsWith('{"kind":"fps"')){
+    const n=JSON.parse(ev.data).rate;
+    if(![0,5,10].includes(n))return;
+    const sender=pc.getSenders().find(x=>x.track?.kind==='video');
+    const p=sender.getParameters();
+    for(const enc of p.encodings){enc.active=n>0;enc.maxFramerate=n||10}
+    sender.setParameters(p).then(()=>ch.send('fps:'+n)).catch(()=>ch.send('fps:10'));return
+   }
+   if(!enabled)return;
    try{const x=JSON.parse(ev.data);if(x.kind==='move'&&queue.at(-1)?.kind==='move')queue.pop();if(queue.length>200)return stop('For mange hendelser');queue.push(x);flush()}catch{}
   }
  };

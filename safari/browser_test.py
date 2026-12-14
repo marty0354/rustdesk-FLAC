@@ -8,6 +8,7 @@ class HTTP(http.server.BaseHTTPRequestHandler):
  def do_POST(self):
   data=self.rfile.read(int(self.headers.get('Content-Length',0))).decode()
   r=''
+  if self.path=='/ice':r=open('/tmp/mini-ice.json').read()
   if self.path=='/offer':d['offer']=data;r='1'
   if self.path=='/pending' and 'offer' in d:r=json.dumps({'id':1,'sdp':d['offer'],'ip':'test'})
   if self.path=='/answer':d['answer']=data
@@ -36,6 +37,8 @@ with sync_playwright() as p:
   stats=c.evaluate('async()=>Array.from((await pc.getStats()).values()).filter(x=>x.type==="inbound-rtp").map(x=>[x.kind,x.bytesReceived])')
   print('Received',stats)
   assert {k for k,v in stats if v>0}=={'audio','video'}
+  for label in ['5 fps','Kun lyd','10 fps']:
+   c.click('#fps');c.wait_for_function("document.querySelector('#fps').textContent==="+repr(label))
   c.click('#end');a.wait_for_timeout(500)
  finally:
   print(a.locator('body').inner_text(),c.locator('body').inner_text())

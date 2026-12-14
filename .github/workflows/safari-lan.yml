@@ -22,6 +22,13 @@ jobs:
           go test ./...
           GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o Mini-Tailscale.exe .
           sha256sum Mini-Tailscale.exe
+      - name: Test relayed media and input
+        run: |
+          python3 -m venv /tmp/media
+          /tmp/media/bin/pip install playwright
+          (cd safari && MINI_RELAY_TEST=yes go test -run TestLocalRelay -timeout 100s) &
+          for i in {1..30}; do test -s /tmp/mini-ice.json && break; sleep 1; done
+          /tmp/media/bin/python safari/browser_test.py
       - uses: actions/upload-artifact@v4
         with:
           name: Mini-Tailscale-Windows

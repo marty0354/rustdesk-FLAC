@@ -1,0 +1,19 @@
+name: LAN media check
+on:
+  push:
+    branches: [safari-mini-lan]
+    paths: ['safari/browser_test.py', '.github/workflows/safari-check.yml']
+permissions:
+  contents: read
+jobs:
+  media:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv /tmp/media
+          /tmp/media/bin/pip install playwright
+          /tmp/media/bin/python safari/browser_test.py

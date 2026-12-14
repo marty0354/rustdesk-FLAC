@@ -9,7 +9,6 @@ import (
  "io"
  "net"
  "net/http"
- "os"
  "strings"
  "sync"
  "time"
@@ -71,7 +70,7 @@ func main(){
   }
  }
  if len(urls)==0{panic("Fant ikke et privat IPv4-nett.")}
- fmt.Println("Mini LAN - lukk dette vinduet for å avslutte. Bruk kun på eget privat nett.")
+ fmt.Println("Mini LAN - Stopp skjermdeling i Edge og lukk dette vinduet for å avslutte. Bruk kun på eget privat nett.")
  fmt.Println("Safari:", strings.Join(urls,"  "))
  url:="http://"+local+"/#"+secret+"!"+strings.Join(urls,",")
  go startBrowser(url)

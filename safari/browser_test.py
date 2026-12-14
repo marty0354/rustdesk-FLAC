@@ -12,7 +12,7 @@ class HTTP(http.server.BaseHTTPRequestHandler):
   if self.path=='/pending' and 'offer' in d:r=json.dumps({'id':1,'sdp':d['offer'],'ip':'test'})
   if self.path=='/answer':d['answer']=data
   if self.path=='/result':r=d.get('answer','')
-  if self.path=='/input':print(data,flush=True);d['input']=data
+  if self.path=='/input':print(data,flush=True);d.setdefault('input',[]).append(json.loads(data)['kind'])
   self.send_response(200);self.end_headers();self.wfile.write(r.encode())
 server=http.server.ThreadingHTTPServer(('0.0.0.0',0),HTTP)
 threading.Thread(target=server.serve_forever,daemon=True).start()
@@ -31,7 +31,11 @@ with sync_playwright() as p:
   print('PIN',a.inner_text('#pin'),c.inner_text('#pin'),flush=True)
   a.check('#control');a.click('#go');c.wait_for_selector('nav:visible');c.click('#sound');c.click('video');c.keyboard.press('a');c.wait_for_timeout(700)
   print(c.evaluate('[video.videoWidth,video.videoHeight,video.muted,pc.connectionState,enabled]'),flush=True)
-  assert 'input' in d and c.evaluate('video.videoWidth===800 && !video.muted')
+  assert {'down','up','keydown','keyup'} <= set(d['input'])
+  assert c.evaluate('video.videoWidth>0 && video.videoHeight>0 && !video.muted')
+  stats=c.evaluate('async()=>Array.from((await pc.getStats()).values()).filter(x=>x.type==="inbound-rtp").map(x=>[x.kind,x.bytesReceived])')
+  print('Received',stats)
+  assert {k for k,v in stats if v>0}=={'audio','video'}
   c.click('#end');a.wait_for_timeout(500)
  finally:
   print(a.locator('body').inner_text(),c.locator('body').inner_text())

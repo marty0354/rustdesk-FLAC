@@ -1,0 +1,124 @@
+<!doctype html><html lang="nb"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mini LAN</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101518;color:#fafafa;font:17px/1.5 system-ui}main{width:min(90%,540px);margin:16vh auto}h1{font-size:34px;letter-spacing:-1px;margin:10px 0}small{color:#88e0c4;letter-spacing:2px;font-weight:650}p{color:#bcc7cd}button{border:none;border-radius:10px;padding:13px 19px;background:#95efd2;color:#08231d;font:600 16px system-ui;cursor:pointer;margin:6px 4px 0 0}button:disabled{opacity:.45}button.alt{background:#293437;color:white}code{display:block;color:white;font-size:21px;white-space:pre-line;overflow-wrap:anywhere}strong{font:600 30px monospace;letter-spacing:2px}label{display:block;margin:20px 0}input{width:18px;height:18px;vertical-align:middle}video{width:100vw;height:100vh;object-fit:contain;display:block;background:black;outline:none;touch-action:none}nav{position:fixed;right:10px;top:4px;opacity:.25}nav:hover,nav:focus-within{opacity:1}nav button{font-size:13px;padding:8px 12px}[hidden]{display:none!important}
+</style>
+<main><small id="role">MINI / SAFARI</small><h1 id="title">Windows på Mac</h1><code id="url"></code><p id="msg">Koble til Windows-maskinen på lokalnettet.</p><strong id="pin"></strong><label hidden id="permission"><input id="control" type="checkbox"> Tillat mus og tastatur på hovedskjermen</label><button id="go">Koble til</button><button hidden id="cancel" class="alt">Avbryt</button></main>
+<video hidden playsinline autoplay tabindex="0"></video>
+<nav hidden><button id="sound">Slå på lyd</button><button id="full" class="alt">Fullskjerm</button><button id="end" class="alt">Avslutt</button></nav>
+<script>
+'use strict';
+const $=s=>document.querySelector(s),go=$('#go'),cancel=$('#cancel'),msg=$('#msg'),video=$('video'),control=$('#control');
+const host=location.hostname==='127.0.0.1', [key,urls]=location.hash.slice(1).split('!');
+let pc,ch,session='',stream,done=false,remote=new MediaStream(),enabled=false;
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+async function api(route,body=''){
+ const r=await fetch('/'+route,{method:'POST',body,headers:{'X-Mini':'1','X-Local':host?key:'','X-Session':String(session),'X-Input':enabled?'yes':'no'}});
+ if(!r.ok)throw Error('Økten er opptatt eller avsluttet. Trykk Nullstill på Windows og last siden på nytt.');
+ return r.text()
+}
+function show(t,m){$('#title').textContent=t;msg.textContent=m}
+function pin(s){const m=s.match(/a=fingerprint:sha-256 ([a-f0-9:]+)/i);if(!m)throw Error('Mangler sikkerhetskode');return m[1].replaceAll(':','').slice(0,8).toUpperCase().match(/..../g).join(' ')}
+function stop(reason){
+ if(done)return;done=true;
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ if(pc)pc.close();
+ if(host)api('reset').catch(()=>{});
+ video.srcObject=null;video.hidden=true;$('nav').hidden=true;$('main').hidden=false;
+ show('Deling stoppet',reason||'Start på nytt for en ny økt.');$('#pin').textContent='';$('#permission').hidden=true;
+ go.hidden=false;go.disabled=false;go.textContent='Start på nytt';go.onclick=()=>location.reload();cancel.hidden=true
+}
+function fail(e){stop(e.message||String(e))}
+cancel.onclick=()=>stop();$('#end').onclick=()=>stop();
+function peer(){
+ pc=new RTCPeerConnection({iceServers:[]});
+ pc.onconnectionstatechange=()=>{if(['failed','closed'].includes(pc.connectionState))stop('Forbindelsen er brutt. Kontroller at begge er på samme private nett.')};
+ pc.oniceconnectionstatechange=()=>{if(pc.iceConnectionState==='failed')stop('Ingen direkte nettverksforbindelse.')};
+}
+async function gather(desc){
+ await pc.setLocalDescription(desc);
+ for(let i=0;i<45 && pc.iceGatheringState!=='complete';i++)await wait(100);
+ return pc.localDescription.sdp
+}
+function music(sdp){return sdp.replace(/^a=fmtp:(\d+) ([^\r\n]+)/gm,(line,id)=>sdp.toLowerCase().includes('a=rtpmap:'+id+' opus/')?line+';stereo=1;sprop-stereo=1;maxaveragebitrate=256000':line)}
+async function client(){
+ go.disabled=true;show('Kobler til','Venter på Windows …');peer();
+ pc.addTransceiver('video',{direction:'recvonly'});pc.addTransceiver('audio',{direction:'recvonly'});
+ ch=pc.createDataChannel('input');
+ ch.onmessage=e=>{enabled=e.data==='control';video.style.cursor=enabled?'crosshair':'default'};
+ ch.onclose=()=>stop();
+ pc.ontrack=e=>{remote.addTrack(e.track);video.srcObject=remote};
+ const offer=music(await gather(await pc.createOffer()));
+ session=await api('offer',offer);$('#pin').textContent=pin(offer);
+ show('Godkjenn på Windows','Sjekk at koden er lik på begge skjermene. Velg deretter Del på Windows.');
+ go.hidden=true;cancel.hidden=false;
+ for(let i=0;i<240 && !done;i++){
+  const sdp=await api('result');if(!sdp){await wait(750);continue}
+  await pc.setRemoteDescription({type:'answer',sdp});
+  show('Åpner skjermen','Venter på første bilde …');
+  video.muted=true;
+  video.onplaying=()=>{$('main').hidden=true;video.hidden=false;$('nav').hidden=false;video.focus()};
+  video.hidden=false;
+  video.play().catch(()=>{go.hidden=false;go.disabled=false;go.textContent='Vis skjerm';go.onclick=()=>video.play().catch(fail)});
+  setTimeout(()=>{if(!video.videoWidth&&!done)stop('Fikk ikke bilde. Kontroller privat nett og brannmur.')},20000);return
+ }
+ stop('Tidsavbrudd')
+}
+go.onclick=()=>client().catch(fail);
+$('#sound').onclick=async()=>{video.muted=!video.muted;await video.play();$('#sound').textContent=remote.getAudioTracks().some(t=>!t.muted)?(video.muted?'Slå på lyd':'Demp'):'Ingen systemlyd';video.focus()};
+$('#full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen();else document.documentElement.webkitRequestFullscreen?.();video.focus()};
+function send(x){if(enabled&&ch?.readyState==='open')ch.send(JSON.stringify(x))}
+function pointer(e,kind){
+ if(!enabled||!video.videoWidth)return;
+ e.preventDefault();if(kind==='down'){video.focus();video.setPointerCapture(e.pointerId)}
+ let r=video.getBoundingClientRect(),s=Math.min(r.width/video.videoWidth,r.height/video.videoHeight),w=s*video.videoWidth,h=s*video.videoHeight;
+ const clip=x=>Math.min(1,Math.max(0,x));
+ send({kind,x:clip(.5+(e.clientX-r.left-r.width/2)/w),y:clip(.5+(e.clientY-r.top-r.height/2)/h),button:e.button,delta:Math.sign(e.deltaY||0)})
+}
+for(const kind of ['move','down','up'])video.addEventListener('pointer'+kind,e=>pointer(e,kind));
+video.oncontextmenu=e=>e.preventDefault();video.onwheel=e=>pointer(e,'wheel');
+video.onkeydown=video.onkeyup=e=>{if(enabled&&!e.metaKey){e.preventDefault();send({kind:e.type,code:e.code})}};
+video.onblur=video.onpointercancel=()=>send({kind:'release'});
+let queue=[],sending=false;
+async function flush(){
+ if(sending)return;sending=true;
+ try{while(queue.length&&!done)await api('input',JSON.stringify(queue.shift()))}catch(e){fail(e)}finally{sending=false}
+}
+async function share(req){
+ go.disabled=true;enabled=control.checked;control.disabled=true;
+ stream=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:20,max:30}},audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},systemAudio:'include'});
+ if(done){stream.getTracks().forEach(t=>t.stop());return}
+ const v=stream.getVideoTracks()[0];v.onended=()=>stop();
+ if(v.getSettings().displaySurface!=='monitor')enabled=false;
+ peer();pc.ondatachannel=e=>{
+  ch=e.channel;ch.onopen=()=>ch.send(enabled?'control':'view');if(ch.readyState==='open')ch.onopen();
+  ch.onclose=()=>stop();
+  ch.onmessage=ev=>{
+   if(!enabled||typeof ev.data!=='string'||ev.data.length>250)return;
+   try{const x=JSON.parse(ev.data);if(x.kind==='move'&&queue.at(-1)?.kind==='move')queue.pop();if(queue.length>200)return stop('For mange hendelser');queue.push(x);flush()}catch{}
+  }
+ };
+ await pc.setRemoteDescription({type:'offer',sdp:req.sdp});
+ for(const track of stream.getTracks())pc.addTrack(track,stream);
+ const a=await pc.createAnswer();
+ await api('answer',await gather(a));
+ show('Skjermen deles',(stream.getAudioTracks().length?'Systemlyd er med. ':'Systemlyd er av. ')+(enabled?'Mus og tastatur er tillatt.':'Kun visning.')+' La denne fanen stå åpen.');
+ go.hidden=true;cancel.textContent='Stopp deling';$('#pin').textContent='';$('#permission').hidden=true;$('#url').textContent=''
+}
+async function windows(){
+ if(!key||!urls)throw Error('Start Mini-LAN.exe på nytt.');
+ $('#role').textContent='MINI / WINDOWS';$('#url').textContent=urls.split(',').join('\n');
+ show('Åpne i Safari','Skriv adressen over på Mac-en og trykk Koble til. Bruk kun eget privat nett.');
+ go.hidden=true;cancel.hidden=false;cancel.textContent='Nullstill';
+ await api('reset');
+ while(!done){
+  const raw=await api('pending');
+  if(!raw){await wait(900);continue}
+  const req=JSON.parse(raw);session=req.id;
+  show('Er koden lik i Safari?',req.ip+' vil koble til. Godkjenn bare din egen Mac. Velg hele hovedskjermen og slå på systemlyd.');
+  $('#pin').textContent=pin(req.sdp);$('#permission').hidden=false;
+  go.hidden=false;go.textContent='Del …';go.onclick=()=>share(req).catch(fail);return
+ }
+}
+if(host)windows().catch(fail);
+window.addEventListener('pagehide',()=>{if(pc)pc.close();if(stream)stream.getTracks().forEach(t=>t.stop())});
+</script></html>

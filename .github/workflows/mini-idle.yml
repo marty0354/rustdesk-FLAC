@@ -8,7 +8,7 @@ permissions:
   actions: read
 jobs:
   app:
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 8
     steps:
       - uses: actions/checkout@v4
@@ -20,12 +20,21 @@ jobs:
           run-id: 49164598693
           name: RustDesk-Mini-arm64
           path: previous
-      - name: Build native client and verify idle and bridge states
+      - name: Cross-build ARM64 and check bundle
         run: |
           ditto -x -k previous/RustDesk-Mini-arm64.zip previous
           bash mini/idle/build.sh "$PWD/previous/RustDesk Mini.app/Contents/Frameworks/librustdesk.dylib"
+      - name: Bundle measurement script with client
+        run: |
+          cd mini/idle
+          chmod +x Start.command
+          mkdir Mini-Idle
+          cp Start.command Mini-Idle/
+          mv out Mini-Idle/
+          rm Mini-Idle/out/Mini-Idle-arm64.zip
+          ditto -c -k --keepParent Mini-Idle Mini-Idle-Test.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Mini-Idle-arm64
-          path: mini/idle/out/Mini-Idle-arm64.zip
+          path: mini/idle/Mini-Idle-Test.zip
           if-no-files-found: error

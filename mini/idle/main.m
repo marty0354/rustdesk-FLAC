@@ -52,7 +52,6 @@ static uint32_t mods(NSEvent *e){ NSEventModifierFlags f=e.modifierFlags; return
 -(void)keyDown:(NSEvent*)e{[self key:e down:YES];}
 @end
 static Screen *screen;
-static Screen *screen;
 static NSWindow *window;
 static BOOL busy, stopping;
 static NSString * const idleTitle = @"Mini  ·  ⌘K Koble til";

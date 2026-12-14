@@ -1,0 +1,131 @@
+<!doctype html><html lang="nb"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mini HTTPS</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101518;color:#fafafa;font:17px/1.5 system-ui}main{width:min(90%,540px);margin:16vh auto}h1{font-size:34px;letter-spacing:-1px;margin:10px 0}small{color:#88e0c4;letter-spacing:2px;font-weight:650}p{color:#bcc7cd}button{border:none;border-radius:10px;padding:13px 19px;background:#95efd2;color:#08231d;font:600 16px system-ui;cursor:pointer;margin:6px 4px 0 0}button:disabled{opacity:.45}button.alt{background:#293437;color:white}code{display:block;color:white;font-size:21px;white-space:pre-line;overflow-wrap:anywhere}strong{font:600 30px monospace;letter-spacing:2px}label{display:block;margin:20px 0}input{width:18px;height:18px;vertical-align:middle}video{width:100vw;height:100vh;object-fit:contain;display:block;background:black;outline:none;touch-action:none}nav{position:fixed;right:10px;top:4px;opacity:.25}nav:hover,nav:focus-within{opacity:1}nav button{font-size:13px;padding:8px 12px}[hidden]{display:none!important}
+#key{display:block;width:100%;font:22px monospace;padding:12px;height:auto;border-radius:9px;border:0;margin:18px 0}code{font-size:16px;user-select:all;background:#20292d;padding:12px}strong{display:block;margin:12px 0}label{display:block}nav{opacity:.6}
+</style>
+<main><small>MINI / HTTPS</small><h1 id="title">Koble til Windows</h1>
+<div id="setup" hidden><p>Åpne PowerShell som administrator på Windows. Kopier kommandoen under. Den gjør innloggingssiden offentlig via Funnel. Bruk bare en ledig port 8443.</p><code id="cmd"></code><p>Åpne HTTPS-adressen fra PowerShell i Safari. Stopp publiseringen med Ctrl+C i PowerShell når du er ferdig.</p></div>
+<p id="msg">Skriv engangskoden fra Windows.</p><strong id="pin"></strong>
+<input id="key" placeholder="Engangskode" autocomplete="off" spellcheck="false">
+<label hidden id="perm"><input id="control" type="checkbox"> Tillat mus og tastatur på hovedskjermen</label>
+<button id="go">Koble til</button><button class="alt" id="cancel" hidden>Avvis</button></main>
+<video playsinline hidden tabindex="0"></video>
+<nav hidden><button id="sound">Slå på lyd</button><button id="full" class="alt">Fullskjerm</button><button id="end" class="alt">Avslutt</button></nav>
+<script>
+'use strict';
+const host=__HOST__, $=s=>document.querySelector(s),go=$('#go'),cancel=$('#cancel'),msg=$('#msg'),video=$('video'),control=$('#control'),key=$('#key'),pin=$('#pin');
+const [secret,addr]=location.hash.slice(1).split('!');
+let ws,enabled=false,rec,stream,gen=0,ms,sb,queue=[],started=false;
+function show(a,b){$('#title').textContent=a;msg.textContent=b}
+function clean(){
+ gen++;enabled=false;
+ if(rec&&rec.state!=='inactive')rec.stop();
+ if(stream)stream.getTracks().forEach(t=>t.stop());
+ rec=stream=null;
+}
+function stop(reason){
+ clean();if(ws)ws.close();
+ video.pause();video.removeAttribute('src');video.hidden=true;$('nav').hidden=true;$('main').hidden=false;
+ pin.textContent='';key.hidden=true;cancel.hidden=true;go.hidden=false;go.disabled=false;go.textContent='Start på nytt';go.onclick=()=>location.reload();
+ show('Økt avsluttet',reason||'Ingen skjermdeling.')
+}
+function endHost(reason){
+ clean();msg.textContent=reason;
+ if(ws.readyState===1)ws.send('stop')
+}
+async function share(){
+ const g=gen;go.disabled=true;control.disabled=true;
+ try{
+  const s=await navigator.mediaDevices.getDisplayMedia({video:{frameRate:{ideal:10,max:10},width:{ideal:1920},height:{ideal:1080}},audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},systemAudio:'include'});
+  if(gen!==g){s.getTracks().forEach(t=>t.stop());return}
+  stream=s;const v=s.getVideoTracks()[0];
+  if(!s.getAudioTracks().length)throw Error('Velg Hele skjermen og Del med systemlyd.');
+  const mime=['video/mp4;codecs="avc1.42E028,mp4a.40.2"','video/mp4;codecs="avc1.420028,mp4a.40.2"','video/mp4;codecs="avc1.42E028,opus"'].find(m=>MediaRecorder.isTypeSupported(m));
+  if(!mime)throw Error('Edge mangler MP4-opptak med lyd.');
+  const allowed=control.checked&&v.getSettings().displaySurface==='monitor';
+  rec=new MediaRecorder(s,{mimeType:mime,videoBitsPerSecond:3200000,audioBitsPerSecond:256000,videoKeyFrameIntervalDuration:500});
+  v.onended=()=>{if(g===gen)endHost('Deling stoppet')};
+  rec.onerror=()=>{if(g===gen)endHost('Edge klarte ikke å kode video eller lyd.')};
+  rec.ondataavailable=e=>{
+   if(g!==gen||!e.data.size)return;
+   if(ws.bufferedAmount>6000000)return endHost('Forbindelsen er for treg.');
+   ws.send(e.data)
+  };
+  rec.start(250);ws.send('play '+(allowed?'yes ':'no ')+mime);
+  show('Skjermen deles',(allowed?'Styring tillatt. ':'Kun visning. ')+'La fanen stå åpen.');pin.textContent='';go.hidden=true;cancel.textContent='Stopp deling';$('#perm').hidden=true
+ }catch(e){endHost(e.message)}
+}
+function drain(){
+ if(!sb||sb.updating||!queue.length)return;
+ try{
+  if(video.currentTime>20&&sb.buffered.length&&sb.buffered.start(0)<video.currentTime-18){sb.remove(0,video.currentTime-10);return}
+  sb.appendBuffer(queue.shift())
+ }catch(e){stop(e.message)}
+}
+function play(mime){
+ if(!window.MediaSource||!MediaSource.isTypeSupported(mime))return stop('Videoformatet støttes ikke i denne nettleseren. '+mime);
+ ms=new MediaSource();video.muted=true;video.hidden=false;
+ ms.onsourceopen=()=>{
+  try{sb=ms.addSourceBuffer(mime)}catch(e){stop(e.message);return}
+  sb.onerror=()=>stop('Feil ved lesing av MP4.');
+  sb.onupdateend=()=>{
+   const r=video.buffered;
+   if(r.length){
+    const end=r.end(r.length-1);
+    if(!started&&end-r.start(0)>=0.35){
+     started=true;video.currentTime=Math.max(r.start(0),end-0.65);
+     video.play().catch(()=>{go.hidden=false;go.disabled=false;go.textContent='Start video';go.onclick=()=>video.play()})
+    }else if(started&&end-video.currentTime>2.5)video.currentTime=end-0.65;
+   }
+   drain()
+  };drain()
+ };
+ video.onplaying=()=>{$('main').hidden=true;$('nav').hidden=false;video.focus()};
+ video.src=URL.createObjectURL(ms);
+ show('Åpner skjermen','Bufrer bilde og lyd …')
+}
+function message(e){
+ const m=e.data;
+ if(typeof m!=='string'){if(!host){if(queue.length>60)return stop('Avspillingen har stoppet.');queue.push(m);drain()}return}
+ if(m==='denied')return stop('Koden er feil, brukt eller utløpt. Be om ny kode på Windows.');
+ if(host){
+  if(m==='gone'){clean();return}
+  if(m.startsWith('code ')){
+   show('Åpne i Safari','Engangskode · gyldig i 10 minutter');pin.textContent=m.slice(5).match(/.{4}/g).join(' ');
+   $('#setup').hidden=false;$('#perm').hidden=true;control.checked=false;control.disabled=false;
+   go.hidden=false;go.disabled=false;go.textContent='Ny kode';go.onclick=()=>ws.send('refresh');cancel.hidden=true
+  }else if(m.startsWith('ask ')){
+   $('#setup').hidden=true;show('Godkjenn din Mac','Sammenlign koden med Safari. Velg hele hovedskjermen og del systemlyden.');pin.textContent=m.slice(4);
+   $('#perm').hidden=false;go.textContent='Del …';go.onclick=share;cancel.hidden=false;cancel.textContent='Avvis';cancel.onclick=()=>endHost('Stoppet')
+  }
+ }else if(m.startsWith('wait ')){
+  show('Godkjenn på Windows','Sjekk at denne koden er lik i Edge.');pin.textContent=m.slice(5)
+ }else if(m.startsWith('play ')){
+  enabled=m.startsWith('play yes ');pin.textContent='';play(m.slice(enabled?9:8))
+ }
+}
+function connect(){
+ const code=host?secret:key.value.toUpperCase().replace(/\s/g,'');
+ if(!host&&code.length!==16){msg.textContent='Skriv alle 16 tegnene.';return}
+ go.hidden=true;key.hidden=true;msg.textContent='Kobler til …';
+ ws=new WebSocket((location.protocol==='https:'?'wss://':'ws://')+location.host+'/session');ws.binaryType='arraybuffer';
+ ws.onopen=()=>ws.send(code);ws.onmessage=message;ws.onclose=()=>{if(!go.hidden&&go.textContent==='Start på nytt')return;stop('Forbindelsen ble lukket.')}
+}
+if(host){$('#cmd').textContent='tailscale funnel --https=8443 http://'+addr;connect()}
+else{go.onclick=connect;key.onkeydown=e=>{if(e.key==='Enter'&&!go.hidden)connect()}}
+$('#sound').onclick=async()=>{video.muted=!video.muted;await video.play();$('#sound').textContent=video.muted?'Slå på lyd':'Demp';video.focus()};
+$('#end').onclick=()=>stop();
+function send(x){if(enabled&&ws.readyState===1)ws.send(JSON.stringify(x))}
+$('#full').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen();else if(document.documentElement.requestFullscreen)document.documentElement.requestFullscreen();else document.documentElement.webkitRequestFullscreen?.();video.focus()};
+function pointer(e,kind){
+ if(!enabled||!video.videoWidth)return;
+ e.preventDefault();if(kind==='down'){video.focus();video.setPointerCapture(e.pointerId)}
+ let r=video.getBoundingClientRect(),s=Math.min(r.width/video.videoWidth,r.height/video.videoHeight),w=s*video.videoWidth,h=s*video.videoHeight;
+ const clip=x=>Math.min(1,Math.max(0,x));
+ send({kind,x:clip(.5+(e.clientX-r.left-r.width/2)/w),y:clip(.5+(e.clientY-r.top-r.height/2)/h),button:e.button,delta:Math.sign(e.deltaY||0)})
+}
+for(const kind of ['move','down','up'])video.addEventListener('pointer'+kind,e=>pointer(e,kind));
+video.oncontextmenu=e=>e.preventDefault();video.onwheel=e=>pointer(e,'wheel');
+video.onkeydown=video.onkeyup=e=>{if(enabled&&!e.metaKey){e.preventDefault();send({kind:e.type,code:e.code})}};
+video.onblur=video.onpointercancel=()=>send({kind:'release'});
+window.onpagehide=()=>{clean();if(ws)ws.close()};</script></html>

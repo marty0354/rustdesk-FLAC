@@ -1,0 +1,38 @@
+name: Mini HTTPS
+on:
+  push:
+    branches: [safari-https]
+    paths: ['safari/https/**', '.github/workflows/mini-https.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    defaults:
+      run:
+        working-directory: safari/https
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: |
+          go mod tidy
+          go test ./...
+          GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o Mini-HTTPS.exe .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mini-HTTPS
+          path: safari/https/Mini-HTTPS.exe
+      - name: Check MP4 browser playback and pairing
+        run: |
+          python3 -m venv /tmp/media
+          /tmp/media/bin/pip install playwright
+          openssl req -x509 -newkey rsa:2048 -keyout /tmp/test.key -out /tmp/test.pem -days 1 -nodes -subj /CN=mini.test.ts.net
+          MEDIA=1 go test -run TestMedia -timeout 120s &
+          for i in {1..30}; do test -s /tmp/url && break; sleep 1; done
+          /tmp/media/bin/python check.py

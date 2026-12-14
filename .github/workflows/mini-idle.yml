@@ -1,0 +1,31 @@
+name: Mini Idle
+on:
+  push:
+    branches: [mini-idle-arm64]
+    paths: ['mini/idle/**', '.github/workflows/mini-idle.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  app:
+    runs-on: macos-15
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 49164598693
+          name: RustDesk-Mini-arm64
+          path: previous
+      - name: Build native client and verify idle and bridge states
+        run: |
+          ditto -x -k previous/RustDesk-Mini-arm64.zip previous
+          bash mini/idle/build.sh "$PWD/previous/RustDesk Mini.app/Contents/Frameworks/librustdesk.dylib"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mini-Idle-arm64
+          path: mini/idle/out/Mini-Idle-arm64.zip
+          if-no-files-found: error
